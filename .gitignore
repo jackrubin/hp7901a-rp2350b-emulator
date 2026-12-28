@@ -1,0 +1,14 @@
+firmware/build/
+*.uf2
+*.elf
+*.bin
+*.hex
+*.map
+*.dis
+*-backups/
+*.lck
+*.bak
+*.bck
+fp-info-cache
+.DS_Store
+Thumbs.db

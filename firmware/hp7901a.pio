@@ -1,0 +1,47 @@
+; ============================================================================
+; hp7901a.pio - RP2350B PIO State Machines for HP 7901A / 13210A Emulation
+; System Clock assumed: 150.0 MHz (6.667 ns per cycle)
+; ============================================================================
+
+.program hp_rotational_timer
+.wrap_target
+    pull block
+    mov x, osr
+    pull block
+    mov y, osr
+
+    mov pins, x
+    irq set 0
+    set scratch, 29
+pulse_hold:
+    nop [9]
+    jmp scratch--, pulse_hold
+
+    mov pins, null
+delay_loop:
+    jmp y--, delay_loop
+.wrap
+
+.program hp_read_tx
+.side_set 1
+.wrap_target
+    wait 1 irq 0        side 0
+bit_loop:
+    out pins, 1         side 0 [29]
+    jmp !osre bit_loop  side 1 [28]
+.wrap
+
+.program hp_write_rx
+.wrap_target
+wait_gate:
+    jmp pin wait_gate
+rx_loop:
+    jmp pin gate_done
+    wait 0 gpio 25
+    wait 1 gpio 25
+    in pins, 1
+    jmp rx_loop
+gate_done:
+    push iffull block
+    irq set 1
+.wrap
