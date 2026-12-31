@@ -1,3 +1,6 @@
+// sd_storage.c
+// Gemini - 12/30/26
+
 #include <stdio.h>
 #include <string.h>
 #include "pico/stdlib.h"
@@ -15,6 +18,10 @@ static FATFS fs;
 static FIL   disc_file;
 static bool  image_mounted = false;
 
+// Waveshare Core2350B (Rev D) microSD Pinout:
+// CLK = GPIO34 (Pad 53), CMD = GPIO35 (Pad 56), D0 = GPIO36 (Pad 55)
+// D1  = GPIO33 (Pad 54), D2  = GPIO38 (Pad 57), D3 = GPIO40 (Pad 60), CD = GPIO39 (Pad 59)
+// Note: Configured for 1-bit SDIO (CMD, D0, CLK) because D1 is on GPIO33 to avoid the Core2350B LED on GPIO37.
 static sd_sdio_if_t sdio_if = {
     .CMD_gpio  = 35,
     .D0_gpio   = 36,
@@ -26,7 +33,7 @@ static sd_card_t sd_card = {
     .type               = SD_IF_SDIO,
     .sdio_if_p          = &sdio_if,
     .use_card_detect    = true,
-    .card_detect_gpio   = 40,
+    .card_detect_gpio   = 39,
     .card_detected_true = 0
 };
 

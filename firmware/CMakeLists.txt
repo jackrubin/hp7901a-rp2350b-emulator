@@ -1,7 +1,8 @@
+# Gemini - 12/30/26
 cmake_minimum_required(VERSION 3.13)
 
 set(PICO_PLATFORM rp2350)
-set(PICO_BOARD pico2)
+set(PICO_BOARD waveshare_core2350b)
 
 include(pico_sdk_import.cmake)
 
@@ -17,6 +18,10 @@ pico_sdk_init()
 add_executable(hp7901a_emulator
     main.c
     sd_storage.c
+)
+
+target_compile_definitions(hp7901a_emulator PRIVATE
+    PICO_RP2350A=0
 )
 
 pico_generate_pio_header(hp7901a_emulator ${CMAKE_CURRENT_LIST_DIR}/hp7901a.pio)

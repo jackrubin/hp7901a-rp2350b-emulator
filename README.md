@@ -1,6 +1,6 @@
 # HP 7901A / 13210A Hardware Disc Emulator (RP2350B)
 
-A solid-state hardware disc drive emulator for **HP 2116C / 2100 minicomputers** equipped with DMA and the **HP 13210A Disc Drive Interface Kit**. Built around the **Raspberry Pi RP2350B** (48-GPIO variant) and a **100% JLCPCB Basic Parts** SMD interface board, it emulates a 2.45 MB **HP 7901A** removable cartridge disc drive using standard SIMH `.disc` images stored on a FAT32 MicroSD card.
+A solid-state hardware disc drive emulator for **HP 2116C / 2100 minicomputers** equipped with DMA and the **HP 13210A Disc Drive Interface Kit**. Built around the **Raspberry Pi RP2350B** (48-GPIO variant - Waveshare CoreRP2350B) and a **100% JLCPCB Basic Parts** SMD interface board, it emulates a 2.45 MB **HP 7901A** removable cartridge disc drive using standard SIMH `.disc` images stored on a FAT32 MicroSD card.
 
 ## Repository Structure
 

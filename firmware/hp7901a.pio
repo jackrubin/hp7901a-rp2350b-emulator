@@ -1,47 +1,67 @@
 ; ============================================================================
 ; hp7901a.pio - RP2350B PIO State Machines for HP 7901A / 13210A Emulation
 ; System Clock assumed: 150.0 MHz (6.667 ns per cycle)
+; Verified against 7901_Emulator_RevD.kicad_sch (Waveshare Core2350B)
+; Gemini - 12/30/26
 ; ============================================================================
 
 .program hp_rotational_timer
-.wrap_target
-    pull block
-    mov x, osr
-    pull block
-    mov y, osr
+; Pins: OUT base = GPIO 21 (bit 0 = MCU_INDEX_PLS [GPIO21], bit 1 = MCU_SECTOR_PLS [GPIO22])
+; Note: 2N7002 MOSFETs (Q6, Q7) invert polarity -> Driving GPIO HIGH asserts HP active-low!
+; Sector period = 1,041.67 us = 156,250 cycles @ 150 MHz
+; Pulse width   = 2.0 us      = 300 cycles @ 150 MHz
 
-    mov pins, x
-    irq set 0
-    set scratch, 29
+.wrap_target
+    pull block              ; Core 1 pushes pulse flags: 0b11 for Sector 0, 0b10 for Sectors 1..23
+    mov x, osr              ; Save pulse mask in X
+    pull block              ; Core 1 pushes wait delay count (~155,945 cycles)
+    mov y, osr              ; Load inter-sector delay into Y
+
+    mov pins, x             ; Assert MCU_SECTOR_PLS (and MCU_INDEX_PLS if Sector 0)
+    irq set 0               ; Notify PIO1 (Read TX) and Core 1 that a new sector window started
+    set scratch, 29         ; ~2.0 us pulse width loop (30 * 10 cycles = 300 cycles)
 pulse_hold:
     nop [9]
     jmp scratch--, pulse_hold
 
-    mov pins, null
+    mov pins, null          ; De-assert pulses (GPIO LOW -> 2N7002 High-Z)
 delay_loop:
-    jmp y--, delay_loop
+    jmp y--, delay_loop     ; Wait remaining ~1,039.6 us until next sector
 .wrap
+
 
 .program hp_read_tx
+; OUT base   = GPIO 28 (MCU_RD_DATA -> U6 TX)
+; SIDESET    = GPIO 27 (MCU_RD_CLK  -> U7 TX), 1 bit
+; Clock rate = 2.5 MHz (400 ns period = 60 cycles @ 150 MHz -> 30 cycles low, 30 cycles high)
+; Autopull enabled at 32 bits, MSB-first
+
 .side_set 1
+
 .wrap_target
-    wait 1 irq 0        side 0
+    wait 1 irq 0        side 0  ; Synchronize cleanly to SECTOR_PULSE start
 bit_loop:
-    out pins, 1         side 0 [29]
-    jmp !osre bit_loop  side 1 [28]
+    out pins, 1         side 0 [29] ; Shift out NRZ data bit while READ_CLOCK is LOW (200 ns)
+    jmp !osre bit_loop  side 1 [28] ; Rising edge of READ_CLOCK (200 ns); loop while OSR/FIFO has data
 .wrap
 
+
 .program hp_write_rx
+; IN base    = GPIO 26 (MCU_WR_DATA <- U4 RX)
+; JMP pin    = GPIO 14 (MCU_WRITE_GATE, active-low from HP -> non-inverting 74LVC4245A U3)
+; Clock pin  = GPIO 25 (MCU_WR_CLK  <- U5 RX)
+; Autopush enabled at 32 bits, MSB-first
+
 .wrap_target
 wait_gate:
-    jmp pin wait_gate
+    jmp pin wait_gate           ; Loop while WRITE_GATE_N is HIGH (inactive)
 rx_loop:
-    jmp pin gate_done
-    wait 0 gpio 25
-    wait 1 gpio 25
-    in pins, 1
+    jmp pin gate_done           ; Exit loop when WRITE_GATE_N returns HIGH (inactive)
+    wait 0 gpio 25              ; Wait for WRITE_CLOCK low
+    wait 1 gpio 25              ; Sample WRITE_DATA on rising edge of WRITE_CLOCK
+    in pins, 1                  ; Shift 1 bit into ISR (autopushes every 32 bits to DMA)
     jmp rx_loop
 gate_done:
-    push iffull block
-    irq set 1
+    push iffull block           ; Flush any remaining partial word at end of write gate
+    irq set 1                   ; Trigger PIO2 IRQ 1 so Core 1 parses the written sector
 .wrap

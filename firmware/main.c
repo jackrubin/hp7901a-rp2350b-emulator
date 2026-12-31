@@ -1,6 +1,7 @@
 // ============================================================================
 // main.c - RP2350B Dual-Core Firmware for HP 7901A / 13210A Disc Emulator
-// Hardware: 100% JLCPCB-Basic PCB (hp7901a_jlcpcb_basic.net)
+// Hardware: 7901_Emulator_RevD (Waveshare Core2350B)
+// Gemini - 12/30/26
 // ============================================================================
 
 #include <stdio.h>
@@ -18,28 +19,31 @@
 #define WORDS_PER_SECTOR    128
 #define FRAME_WORDS_32BIT   82
 
-#define GPIO_CYL_BASE       0
-#define GPIO_HEAD_SEL       8
-#define GPIO_UNIT_SEL0      9
-#define GPIO_UNIT_SEL1      10
-#define GPIO_SEEK_STB       11
-#define GPIO_RTZ            12
-#define GPIO_READ_GATE      13
-#define GPIO_WRITE_GATE     14
+// HP Control Inputs (from U2 & U3 74LVC4245A)
+#define GPIO_CYL_BASE       0   // GPIO0..7
+#define GPIO_HEAD_SEL       8   // Core2350B Pad 9
+#define GPIO_UNIT_SEL1      10  // Core2350B Pad 11
+#define GPIO_UNIT_SEL0      11  // Core2350B Pad 12
+#define GPIO_RTZ            12  // Core2350B Pad 13
+#define GPIO_SEEK_STB       13  // Core2350B Pad 14
+#define GPIO_WRITE_GATE     14  // Core2350B Pad 15
+#define GPIO_READ_GATE      16  // Core2350B Pad 16
 
-#define GPIO_DRV_READY      16
-#define GPIO_ON_CYL         17
-#define GPIO_UNIT_SEL_ACK   18
-#define GPIO_WRITE_PROT     19
-#define GPIO_SECTOR_PLS     20
-#define GPIO_INDEX_PLS      21
-#define GPIO_SEEK_INC       22
-#define GPIO_FILE_UNSAFE    23
+// HP Status Outputs (to Q1..Q8 2N7002 inverters)
+#define GPIO_ON_CYL         17  // Core2350B Pad 35
+#define GPIO_DRV_READY      18  // Core2350B Pad 36
+#define GPIO_WRITE_PROT     19  // Core2350B Pad 37
+#define GPIO_UNIT_SEL_ACK   20  // Core2350B Pad 38
+#define GPIO_INDEX_PLS      21  // Core2350B Pad 39 (PIO0 OUT bit 0)
+#define GPIO_SECTOR_PLS     22  // Core2350B Pad 40 (PIO0 OUT bit 1)
+#define GPIO_FILE_UNSAFE    23  // Core2350B Pad 41
+#define GPIO_SEEK_INC       24  // Core2350B Pad 42
 
-#define GPIO_WR_DATA        24
-#define GPIO_WR_CLK         25
-#define GPIO_RD_DATA        26
-#define GPIO_RD_CLK         27
+// RS-485 High-Speed Data & Clock (U4..U7 SP3485EN)
+#define GPIO_WR_CLK         25  // Core2350B Pad 43 (U5 RX)
+#define GPIO_WR_DATA        26  // Core2350B Pad 44 (U4 RX)
+#define GPIO_RD_CLK         27  // Core2350B Pad 45 (U7 TX)
+#define GPIO_RD_DATA        28  // Core2350B Pad 46 (U6 TX)
 
 extern bool sd_storage_mount_image(const char *filename);
 extern bool sd_storage_read_cylinder(uint8_t cyl, uint16_t cache[NUM_HEADS][SECTORS_PER_TRACK][WORDS_PER_SECTOR]);
@@ -145,7 +149,9 @@ static void __not_in_flash_func(pio2_write_complete_isr)(void) {
 
 static void __not_in_flash_func(hp_control_isr)(uint gpio, uint32_t events) {
     uint32_t all_pins = gpio_get_all();
-    uint8_t selected_unit = ((all_pins >> GPIO_UNIT_SEL0) & 0x03) ^ 0x03;
+    uint8_t u0 = (all_pins >> GPIO_UNIT_SEL0) & 1;
+    uint8_t u1 = (all_pins >> GPIO_UNIT_SEL1) & 1;
+    uint8_t selected_unit = (((u1 << 1) | u0) & 0x03) ^ 0x03;
 
     if (selected_unit != MY_UNIT_ID) {
         gpio_put(GPIO_UNIT_SEL_ACK, 0);
@@ -171,23 +177,35 @@ static void __not_in_flash_func(hp_control_isr)(uint gpio, uint32_t events) {
 }
 
 void __not_in_flash_func(core1_emulation_loop)(void) {
+    // PIO0: Rotational Timer (OUT base = GPIO21 [INDEX], GPIO22 [SECTOR])
+    pio_gpio_init(pio0, GPIO_INDEX_PLS);
+    pio_gpio_init(pio0, GPIO_SECTOR_PLS);
     uint off0 = pio_add_program(pio0, &hp_rotational_timer_program);
     pio_sm_config c0 = hp_rotational_timer_program_get_default_config(off0);
-    sm_config_set_out_pins(&c0, GPIO_SECTOR_PLS, 2);
+    sm_config_set_out_pins(&c0, GPIO_INDEX_PLS, 2);
+    pio_sm_set_consecutive_pindirs(pio0, 0, GPIO_INDEX_PLS, 2, true);
     pio_sm_init(pio0, 0, off0, &c0);
 
+    // PIO1: Read Data/Clock TX (OUT = GPIO28 [RD_DATA], SIDESET = GPIO27 [RD_CLK])
+    pio_gpio_init(pio1, GPIO_RD_CLK);
+    pio_gpio_init(pio1, GPIO_RD_DATA);
     uint off1 = pio_add_program(pio1, &hp_read_tx_program);
     pio_sm_config c1 = hp_read_tx_program_get_default_config(off1);
     sm_config_set_out_pins(&c1, GPIO_RD_DATA, 1);
     sm_config_set_sideset_pins(&c1, GPIO_RD_CLK);
     sm_config_set_out_shift(&c1, false, true, 32);
+    pio_sm_set_consecutive_pindirs(pio1, 0, GPIO_RD_CLK, 2, true);
     pio_sm_init(pio1, 0, off1, &c1);
 
+    // PIO2: Write Data/Clock RX (IN = GPIO26 [WR_DATA], CLK = GPIO25 [WR_CLK], JMP = GPIO14 [WR_GATE])
+    pio_gpio_init(pio2, GPIO_WR_CLK);
+    pio_gpio_init(pio2, GPIO_WR_DATA);
     uint off2 = pio_add_program(pio2, &hp_write_rx_program);
     pio_sm_config c2 = hp_write_rx_program_get_default_config(off2);
     sm_config_set_in_pins(&c2, GPIO_WR_DATA);
     sm_config_set_jmp_pin(&c2, GPIO_WRITE_GATE);
     sm_config_set_in_shift(&c2, false, true, 32);
+    pio_sm_set_consecutive_pindirs(pio2, 0, GPIO_WR_CLK, 2, false);
     pio_sm_init(pio2, 0, off2, &c2);
 
     dma_tx_chan = dma_claim_unused_channel(true);
@@ -236,7 +254,8 @@ void __not_in_flash_func(core1_emulation_loop)(void) {
 
         dma_channel_configure(dma_tx_chan, &tx_cfg, &pio1->txf[0], tx_bitstream_buf, FRAME_WORDS_32BIT, true);
 
-        uint32_t pulse_mask = (current_sector == 0) ? 0x03 : 0x01;
+        // Bit 0 = GPIO21 (INDEX_PLS), Bit 1 = GPIO22 (SECTOR_PLS)
+        uint32_t pulse_mask = (current_sector == 0) ? 0x03 : 0x02;
         pio_sm_put_blocking(pio0, 0, pulse_mask);
         pio_sm_put_blocking(pio0, 0, 155945);
 
@@ -248,11 +267,16 @@ int main(void) {
     set_sys_clock_khz(150000, true);
     stdio_init_all();
 
+    // Initialize HP Control Inputs (GPIO0..14 and GPIO16)
     for (int g = 0; g <= 14; g++) {
         gpio_init(g);
         gpio_set_dir(g, GPIO_IN);
     }
-    for (int g = 16; g <= 23; g++) {
+    gpio_init(GPIO_READ_GATE);
+    gpio_set_dir(GPIO_READ_GATE, GPIO_IN);
+
+    // Initialize HP Status Outputs (GPIO17..24)
+    for (int g = 17; g <= 24; g++) {
         gpio_init(g);
         gpio_set_dir(g, GPIO_OUT);
         gpio_put(g, 0);
